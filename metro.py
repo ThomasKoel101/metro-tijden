@@ -17,6 +17,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -186,44 +187,48 @@ def parse_time(text):
     return t if t.tzinfo else t.replace(tzinfo=TZ)
 
 
-def judge(passes, now):
-    """Oordeel over de voertuigen: (code, uitleg, tellingen)."""
-    n = {"voertuigen": len(passes), "live": 0, "afwijkend": 0, "verouderd": 0, "zonder_live": 0}
-    for p in passes:
+def snapshot(base, keys):
+    """Per rit het eerstvolgende of laatste passeermoment volgens OVapi."""
+    lines = api(base, "/line/" + ",".join(keys))
+    return lines, {k: p for l in lines.values() for k, p in (l.get("Actuals") or {}).items()}
+
+
+def judge(first, second, now):
+    """Vergelijkt twee metingen. LastUpdateTimeStamp telt niet mee: die staat bij GVB-metro's
+    voor alle ritten op het moment waarop de dienstregeling 's nachts is geladen."""
+    def state(p):
+        return p.get("TripStopStatus"), p.get("ExpectedArrivalTime"), p.get("ExpectedDepartureTime")
+
+    n = {"ritten": len(second), "actief": 0, "gewijzigd": 0, "afwijkend": 0, "stil": 0}
+    for key, p in second.items():
         target, expected = parse_time(p.get("TargetDepartureTime")), parse_time(p.get("ExpectedDepartureTime"))
-        updated = parse_time(p.get("LastUpdateTimeStamp"))
-        if p.get("TripStopStatus") in ("DRIVING", "ARRIVED", "PASSED"):
-            if updated and abs(now - updated) <= timedelta(minutes=10):
-                n["live"] += 1
-                if target and expected and abs(expected - target) >= timedelta(seconds=30):
-                    n["afwijkend"] += 1
-            else:
-                n["verouderd"] += 1
-        elif p.get("TripStopStatus") == "PLANNED" and target and now - target > timedelta(minutes=3):
-            n["zonder_live"] += 1  # had al moeten rijden, maar staat nog op gepland
-    silent = n["verouderd"] + n["zonder_live"]
-    if n["live"] and n["live"] >= silent:
-        if n["afwijkend"]:
-            return "LIVE", "OVapi geeft actuele metrotijden, met afwijkingen van de dienstregeling.", n
-        return "WAARSCHIJNLIJK LIVE", "Voertuigen worden gevolgd, maar alles rijdt exact op tijd. Test nog eens.", n
-    if n["live"]:
-        return "DEELS LIVE", "Een minderheid van de voertuigen heeft actuele gegevens. Reken er niet op.", n
-    if silent:
-        return "NIET LIVE", "Er rijden metro's, maar zonder actuele gegevens. Gebruik de dienstregeling.", n
+        n["actief"] += p.get("TripStopStatus") in ("DRIVING", "ARRIVED", "PASSED")
+        n["gewijzigd"] += key in first and state(first[key]) != state(p)
+        n["afwijkend"] += bool(target and expected and abs(expected - target) >= timedelta(seconds=30))
+        # had al moeten vertrekken, maar staat nog op gepland
+        n["stil"] += bool(p.get("TripStopStatus") == "PLANNED" and expected and now - expected > timedelta(minutes=3))
+    if n["gewijzigd"] and n["stil"] <= n["actief"]:
+        return "LIVE", "OVapi werkt metrotijden bij terwijl ze rijden.", n
+    if n["gewijzigd"]:
+        return "DEELS LIVE", "Veel ritten hadden al moeten rijden maar staan nog op gepland.", n
+    if n["actief"] or n["stil"]:
+        return "NIET LIVE", "Er rijden metro's, maar tussen twee metingen veranderde niets.", n
     return "GEEN OORDEEL", "Er rijdt nu te weinig om iets te zeggen. Test overdag.", n
 
 
 def realtime(args):
-    now = datetime.now(TZ)
     keys = sorted(k for k, v in api(args.api, "/line/").items()
                   if v.get("DataOwnerCode") == "GVB" and v.get("TransportType") == "METRO")
     if not keys:
         sys.exit("NIET LIVE: OVapi kent op dit moment geen GVB-metrolijnen.")
-    lines = api(args.api, "/line/" + ",".join(keys))
-    code, text, n = judge([p for l in lines.values() for p in (l.get("Actuals") or {}).values()], now)
+    _, first = snapshot(args.api, keys)
+    time.sleep(args.pauze)
+    lines, second = snapshot(args.api, keys)
+    now = datetime.now(TZ)
+    code, text, n = judge(first, second, now)
     print(f"{code}: {text}")
-    print(f"{n['voertuigen']} voertuigen: {n['live']} live (waarvan {n['afwijkend']} minstens 30 s afwijkend), "
-          f"{n['verouderd']} verouderd, {n['zonder_live']} zonder live-gegevens")
+    print(f"{n['ritten']} ritten: {n['actief']} actief, {n['gewijzigd']} gewijzigd binnen {args.pauze} s, "
+          f"{n['afwijkend']} minstens 30 s afwijkend, {n['stil']} zonder live-gegevens")
 
     codes, served = set(), set()
     for key, line in lines.items():
@@ -278,6 +283,7 @@ def main():
     p.add_argument("van", nargs="?", default="Waterlooplein")
     p.add_argument("naar", nargs="?", default="Bijlmer ArenA")
     p.add_argument("--api", default=API)
+    p.add_argument("--pauze", type=int, default=60, help="seconden tussen twee metingen")
     p.set_defaults(run=realtime)
     args = parser.parse_args()
     args.run(args)
