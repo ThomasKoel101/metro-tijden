@@ -1,0 +1,40 @@
+# Vereist: in de repo bij Settings > Pages bron "GitHub Actions".
+name: Metrotijden bijwerken
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC: 04:17 wintertijd, 05:17 zomertijd
+  workflow_dispatch: # handmatig starten via het tabblad Actions
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python metro.py --data site/data update
+      - run: python metro.py --data site/data vertrek Waterlooplein "Bijlmer ArenA"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      # Alleen bij handmatig starten: 's nachts rijdt er geen metro om te testen.
+      - name: Geeft OVapi live metrotijden?
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: python metro.py realtime Waterlooplein "Bijlmer ArenA"
