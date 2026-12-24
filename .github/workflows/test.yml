@@ -1,0 +1,32 @@
+# Test met echte OVapi-data; publiceert niets.
+name: OVapi testen
+
+on:
+  push:
+    branches: [realtime-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  realtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Geeft OVapi live metrotijden?
+        run: python3 metro.py realtime Waterlooplein "Bijlmer ArenA"
+      - name: Voorbeeld van de ruwe data
+        if: always()
+        run: |
+          curl -sS -m 60 --compressed -A "gvb-metro-dienstregeling/1.0" http://v0.ovapi.nl/line/ -o lines.json -w '%{http_code}\n'
+          python3 -c "import json; d=json.load(open('lines.json')); print(len(d), 'lijnen'); [print(k, v) for k, v in sorted(d.items()) if k.startswith('GVB_5')]"
+  dienstregeling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 metro.py update
+      - run: ls -la data
+      - run: python3 metro.py vertrek Waterlooplein "Bijlmer ArenA"
