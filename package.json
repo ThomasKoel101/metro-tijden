@@ -1,0 +1,7 @@
+{
+  "name": "metro-tijden",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/metro.test.js" },
+  "engines": { "node": ">=20" }
+}
