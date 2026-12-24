@@ -4,6 +4,7 @@ name: OVapi testen
 on:
   push:
     branches: [realtime-test]
+    paths-ignore: [meting.txt, meet.py]
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,15 @@
+# Meet de kwaliteit van de voorspellingen. Start bij elke wijziging van meting.txt (aantal minuten).
+name: Voorspellingen meten
+on:
+  push:
+    branches: [realtime-test]
+    paths: [meting.txt]
+permissions:
+  contents: read
+jobs:
+  meten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u meet.py "$(head -1 meting.txt)"
